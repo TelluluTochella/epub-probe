@@ -1,0 +1,27 @@
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Build & PyInstaller outputs
+build/
+dist/
+.pyinstaller_work/
+.pyinstaller_old_locked/
+*.spec
+
+# Bundled external runtime tools (downloaded on demand)
+tools/epubcheck/
+
+# Python bytecode & test caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.pytest_tmp/
+
+# OS & Editor metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
