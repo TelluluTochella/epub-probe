@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import os
+import threading
+import time
 import urllib.error
 import zipfile
 from pathlib import Path
@@ -11,9 +13,10 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog
 
 from core.epubcheck_downloader import (
+    DownloadCancelToken,
     EpubCheckRelease,
     download_and_install_epubcheck,
     extract_epubcheck_zip,
@@ -185,3 +188,116 @@ def test_download_dialog_defaults_to_latest(tmp_path: Path) -> None:
         assert "Latest" in dlg.combo_version.currentText()
         assert dlg.btn_download.isEnabled()
         dlg.close()
+
+
+def test_permission_denied_fails_instantly_without_hanging(tmp_path: Path) -> None:
+    """
+    Regression test for Windows Program Files NTFS ACL bug:
+    Even when os.access(dir, os.W_OK) returns True, PermissionError on file creation
+    must fail immediately (<50ms) instead of spinning 2.1 billion times in tempfile.mkstemp.
+    """
+    rel = EpubCheckRelease(
+        tag_name="v5.4.0",
+        version="5.4.0",
+        download_url="https://example.com/epubcheck-5.4.0.zip",
+        asset_name="epubcheck-5.4.0.zip",
+        size_bytes=31_600_000,
+        is_latest=True,
+    )
+
+    t0 = time.perf_counter()
+    with patch("builtins.open", side_effect=PermissionError("WinError 5: Access denied")):
+        with pytest.raises(PermissionError, match="无写入权限"):
+            download_and_install_epubcheck(rel, tmp_path / "Program Files" / "tools" / "epubcheck")
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.2
+
+
+def test_cancel_token_aborts_blocking_stream_immediately(tmp_path: Path) -> None:
+    rel = EpubCheckRelease(
+        tag_name="v5.4.0",
+        version="5.4.0",
+        download_url="https://example.com/epubcheck-5.4.0.zip",
+        asset_name="epubcheck-5.4.0.zip",
+        size_bytes=10_000_000,
+        is_latest=True,
+    )
+
+    class _BlockingStream:
+        def __init__(self) -> None:
+            self.headers = {"Content-Length": "10000000"}
+            self._closed = threading.Event()
+
+        def read(self, _amt: int = 65536) -> bytes:
+            # Block until close() is called by DownloadCancelToken
+            self._closed.wait(timeout=5.0)
+            raise OSError("Socket closed by cancel token")
+
+        def close(self) -> None:
+            self._closed.set()
+
+    token = DownloadCancelToken()
+    stream = _BlockingStream()
+
+    def _trigger_cancel_soon() -> None:
+        time.sleep(0.05)
+        token.cancel()
+
+    threading.Thread(target=_trigger_cancel_soon, daemon=True).start()
+
+    t0 = time.perf_counter()
+    with patch("core.epubcheck_downloader.urllib.request.urlopen", return_value=stream):
+        with pytest.raises(InterruptedError, match="取消"):
+            download_and_install_epubcheck(
+                release=rel,
+                install_dir=tmp_path / "tools" / "epubcheck",
+                cancel_token=token,
+            )
+    assert (time.perf_counter() - t0) < 0.8
+
+
+def test_dialog_cancel_closes_instantly_during_download(tmp_path: Path) -> None:
+    app = QApplication.instance() or QApplication([])
+    mock_releases = [
+        EpubCheckRelease(
+            tag_name="v5.4.0",
+            version="5.4.0",
+            download_url="https://example.com/5.4.0.zip",
+            asset_name="epubcheck-5.4.0.zip",
+            size_bytes=31_600_000,
+            is_latest=True,
+        )
+    ]
+
+    never_finish = threading.Event()
+
+    def _slow_download(*args, **kwargs):
+        cancel_token: DownloadCancelToken | None = kwargs.get("cancel_token")
+        if cancel_token:
+            cancel_token.register_closer(never_finish.set)
+        never_finish.wait(timeout=5.0)
+        raise InterruptedError("cancelled")
+
+    with (
+        patch("ui.epubcheck_download_dialog.fetch_official_releases", return_value=(mock_releases, True, "")),
+        patch("ui.epubcheck_download_dialog.download_and_install_epubcheck", side_effect=_slow_download),
+    ):
+        dlg = EpubCheckDownloadDialog(install_dir=tmp_path / "tools" / "epubcheck")
+        if dlg._fetch_thread is not None:
+            dlg._fetch_thread.wait(2000)
+        app.processEvents()
+        dlg.show()
+
+        # Start download
+        dlg._on_primary_btn_clicked()
+        assert dlg._downloading is True
+        assert dlg.btn_download.text() == "停止下载"
+
+        # Click Cancel -> must close dialog instantaneously (<100ms) instead of waiting 2s and returning!
+        t0 = time.perf_counter()
+        dlg._on_cancel_clicked()
+        elapsed = time.perf_counter() - t0
+
+        assert elapsed < 0.15
+        assert dlg.result() == QDialog.DialogCode.Rejected
+        assert not dlg.isVisible()

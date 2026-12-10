@@ -1,6 +1,6 @@
 [project]
 name = "epub-probe"
-version = "1.1.0"
+version = "1.1.1"
 description = "Lightweight local batch EPUB openability and compliance checker inspired by dupeGuru"
 requires-python = ">=3.11"
 

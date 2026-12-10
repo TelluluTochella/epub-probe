@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -374,9 +375,7 @@ def check_epub_with_epubcheck(
     if not env.available:
         raise RuntimeError(env.error_msg)
 
-    tmp_fd, tmp_json_str = tempfile.mkstemp(prefix="epubprobe_", suffix=".json")
-    os.close(tmp_fd)
-    tmp_json_path = Path(tmp_json_str)
+    tmp_json_path = Path(tempfile.gettempdir()) / f"epubprobe_{uuid.uuid4().hex}.json"
 
     try:
         if env.mode == "jar":

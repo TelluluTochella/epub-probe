@@ -196,16 +196,22 @@ class SettingsDialog(QDialog):
         from ui.epubcheck_download_dialog import EpubCheckDownloadDialog
 
         base_root = self._app_root or Path.cwd()
-        install_dir = base_root / "tools" / "epubcheck"
+        default_dir = base_root / "tools" / "epubcheck"
+        current_custom = self.edit_jar.text().strip()
+        init_dir = Path(current_custom).parent if current_custom else default_dir
+
         dlg = EpubCheckDownloadDialog(
-            install_dir=install_dir,
+            install_dir=init_dir,
             auto_triggered=False,
             parent=self,
         )
         if dlg.exec() == EpubCheckDownloadDialog.DialogCode.Accepted and dlg.installed_jar_path:
-            # Clear custom override so default `./tools/epubcheck/epubcheck.jar` resolves portably,
-            # and trigger immediate version verification
-            self.edit_jar.setText("")
+            default_jar = (default_dir / "epubcheck.jar").resolve()
+            installed_resolved = dlg.installed_jar_path.resolve()
+            if installed_resolved == default_jar:
+                self.edit_jar.setText("")
+            else:
+                self.edit_jar.setText(str(installed_resolved))
             self._on_probe_clicked()
 
     def _on_probe_clicked(self) -> None:

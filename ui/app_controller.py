@@ -540,19 +540,20 @@ class AppController(QObject):
 
         # Case 1: Official EpubCheck library is missing -> pop up version selector & auto-downloader (default: Latest)
         if not env.jar_path and not env.cli_bin:
-            from ui.epubcheck_download_dialog import EpubCheckDownloadDialog
-
-            install_dir = self.app_root / "tools" / "epubcheck"
+            default_dir = self.app_root / "tools" / "epubcheck"
             dl_dlg = EpubCheckDownloadDialog(
-                install_dir=install_dir,
+                install_dir=default_dir,
                 auto_triggered=True,
                 parent=self.active_parent_window(),
             )
             if dl_dlg.exec() == EpubCheckDownloadDialog.DialogCode.Accepted and dl_dlg.installed_jar_path:
-                # Reset any stale custom jar path so auto-installed ./tools/epubcheck/epubcheck.jar is used
-                if self.config.epubcheck_jar_path:
+                default_jar = (default_dir / "epubcheck.jar").resolve()
+                installed_resolved = dl_dlg.installed_jar_path.resolve()
+                if installed_resolved == default_jar:
                     self.config.epubcheck_jar_path = ""
-                    save_app_config(self.config, self.settings)
+                else:
+                    self.config.epubcheck_jar_path = str(installed_resolved)
+                save_app_config(self.config, self.settings)
 
                 env = resolve_epubcheck_env(
                     custom_java=self.config.java_path,
@@ -861,7 +862,7 @@ class AppController(QObject):
         QMessageBox.about(
             self.active_parent_window(),
             "关于 EpubProbe",
-            "<b>EpubProbe v1.1</b> — 轻量级本地 EPUB 可用性批量检测工具<br><br>"
+            "<b>EpubProbe v1.1.1</b> — 轻量级本地 EPUB 可用性批量检测工具<br><br>"
             "<b>交互风格：</b>参考 dupeGuru 高密度表格与「扫描 → 标记 → 安全处置」工作流，"
             "支持<b>单窗口整合模式</b>与<b>经典双窗口模式</b>实时无损切换。<br><br>"
             "<b>双核检测体系：</b>"
